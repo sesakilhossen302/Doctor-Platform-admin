@@ -1,6 +1,11 @@
 'use client';
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+/** NEXT_PUBLIC_API_URL wins; otherwise production builds use the Railway API and dev uses localhost. */
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL ||
+  (process.env.NODE_ENV === 'production'
+    ? 'https://doctor-platform-backend-production.up.railway.app/api/v1'
+    : 'http://localhost:4000/api/v1');
 
 const ACCESS = 'dp_admin_access';
 const REFRESH = 'dp_admin_refresh';
