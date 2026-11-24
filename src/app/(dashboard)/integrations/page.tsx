@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { fmtDateTime } from '@/lib/utils';
 
 type SettingView = { value?: string; isSet: boolean; secret: boolean; updatedAt?: string };
-type Integrations = { settings: Record<string, SettingView>; status: { agora: boolean; email: boolean; push: boolean } };
+type Integrations = { settings: Record<string, SettingView>; status: { agora: boolean; email: boolean; emailProvider?: 'brevo' | 'smtp' | null; push: boolean } };
 
 export default function IntegrationsPage() {
   const { data, isLoading } = useQuery({ queryKey: ['integrations'], queryFn: () => api<Integrations>('/admin/settings/integrations') });
@@ -192,50 +192,77 @@ function AgoraCard({ data }: { data: Integrations }) {
   );
 }
 
-// ───────────────────────── Gmail ─────────────────────────
+// ───────────────────────── Email ─────────────────────────
 
 function EmailCard({ data }: { data: Integrations }) {
   const s = data.settings;
   const [user, setUser] = useState(s['mail.gmailUser'].value ?? '');
   const [fromName, setFromName] = useState(s['mail.fromName'].value ?? '');
   const [pass, setPass] = useState('');
+  const [brevoKey, setBrevoKey] = useState('');
   const [to, setTo] = useState('');
   useEffect(() => {
     setUser(s['mail.gmailUser'].value ?? '');
     setFromName(s['mail.fromName'].value ?? '');
   }, [s]);
-  const save = useSave(() => setPass(''));
+  const save = useSave(() => {
+    setPass('');
+    setBrevoKey('');
+  });
   const test = useTest('/admin/settings/test/email');
+  const provider = data.status.emailProvider;
 
   return (
     <IntegrationCard
       icon={Mail}
-      title="Gmail — login codes by email"
-      description="Patients and doctors can log in with their email; the 6-digit code is sent from this Gmail account. Gmail allows about 500 emails per day."
+      title="Email — login codes"
+      description="Patients and doctors can log in with their email; a 6-digit code is emailed to them. Brevo (free, 300 emails/day) works on every server; Gmail App password only works where the server allows SMTP (Railway Trial/Hobby blocks it)."
       connected={data.status.email}
       steps={
         <>
-          <p>1. Use the Gmail account you want codes sent from.</p>
-          <p>2. Turn on <b>2-Step Verification</b>: <A href="https://myaccount.google.com/security">Google security</A></p>
-          <p>3. Create an <b>App password</b> (name it “Doctor Platform”): <A href="https://myaccount.google.com/apppasswords">App passwords</A></p>
-          <p>4. Paste the Gmail address and the 16-letter app password here, then <b>Send test email</b>.</p>
-          <p className="text-warning">Your normal Gmail password will not work here.</p>
+          <p className="font-medium text-foreground">Brevo (recommended)</p>
+          <p>1. Sign up free at <A href="https://www.brevo.com">brevo.com</A></p>
+          <p>2. <b>Senders, domains & IPs → Senders → Add a sender</b> with your Gmail address, then click the link Brevo emails you.</p>
+          <p>3. <b>SMTP & API → API keys → Generate a new API key</b> and paste it here.</p>
+          <p>4. Put the same Gmail in <b>Sender email</b>, Save, then <b>Send test email</b>.</p>
+          <p className="pt-2 font-medium text-foreground">Gmail App password (only if the server allows SMTP)</p>
+          <p>Turn on <A href="https://myaccount.google.com/security">2-Step Verification</A>, create an <A href="https://myaccount.google.com/apppasswords">App password</A>, paste it below.</p>
         </>
       }
     >
+      {provider && (
+        <p className="text-[13px] text-muted">
+          Sending with: <b className="text-foreground">{provider === 'brevo' ? 'Brevo API' : 'Gmail SMTP'}</b>
+          {provider === 'brevo' && s['mail.appPassword'].isSet && ' (Brevo is used whenever its API key is set)'}
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Gmail address">
+        <Field label="Sender email" hint="your Gmail">
           <Input type="email" value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="yourclinic@gmail.com" />
         </Field>
         <Field label="Sender name" hint="optional">
           <Input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="ডাক্তার দেখান" />
         </Field>
       </div>
-      <SecretField label="App password" hint="16 letters from Google" setting={s['mail.appPassword']} value={pass} onChange={setPass} placeholder="abcd efgh ijkl mnop" />
+      <SecretField label="Brevo API key" hint="recommended" setting={s['mail.brevoApiKey']} value={brevoKey} onChange={(v) => setBrevoKey(v.trim())} placeholder="xkeysib-…" />
+      <SecretField label="Gmail App password" hint="optional — SMTP only" setting={s['mail.appPassword']} value={pass} onChange={setPass} placeholder="abcd efgh ijkl mnop" />
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => save.mutate({ 'mail.gmailUser': user, 'mail.fromName': fromName, ...(pass && { 'mail.appPassword': pass }) })} loading={save.isPending}>
+        <Button
+          onClick={() => save.mutate({ 'mail.gmailUser': user, 'mail.fromName': fromName, ...(pass && { 'mail.appPassword': pass }), ...(brevoKey && { 'mail.brevoApiKey': brevoKey }) })}
+          loading={save.isPending}
+        >
           Save
         </Button>
+        {s['mail.brevoApiKey'].isSet && (
+          <Button variant="ghost" onClick={() => save.mutate({ 'mail.brevoApiKey': '' })}>
+            Remove Brevo key
+          </Button>
+        )}
+        {s['mail.appPassword'].isSet && (
+          <Button variant="ghost" onClick={() => save.mutate({ 'mail.appPassword': '' })}>
+            Remove Gmail password
+          </Button>
+        )}
       </div>
       <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border p-3 sm:flex-row sm:items-end">
         <Field label="Send a test email to" className="flex-1">
