@@ -77,6 +77,24 @@ async function refreshTokens(): Promise<boolean> {
   return refreshing;
 }
 
+/** Seconds until the access token expires (reads the JWT `exp`; no signature check needed here). */
+function secondsLeft(token: string): number {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload.exp - Date.now() / 1000;
+  } catch {
+    return 0;
+  }
+}
+
+/** A usable access token: refreshes first when the current one expires within 30 s. */
+export async function freshAccessToken(): Promise<string | null> {
+  const token = session.access;
+  if (token && secondsLeft(token) > 30) return token;
+  if (session.refresh) await refreshTokens().catch(() => false);
+  return session.access;
+}
+
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; query?: Record<string, unknown> } = {}): Promise<T> {
   const qs = init.query
     ? '?' +

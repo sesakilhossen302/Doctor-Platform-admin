@@ -1,17 +1,18 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, CheckCircle2, CircleAlert, ExternalLink, Eye, EyeOff, FlaskConical, Mail, Video, type LucideIcon } from 'lucide-react';
+import { BellRing, CheckCircle2, CircleAlert, Copy, ExternalLink, Eye, EyeOff, FlaskConical, KeyRound, Mail, Video, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page';
 import { Badge, Card, Field, Input, Skeleton, Textarea } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
+import { gmailRelayScript, randomSecret } from '@/lib/gmail-relay';
 import { fmtDateTime } from '@/lib/utils';
 
 type SettingView = { value?: string; isSet: boolean; secret: boolean; updatedAt?: string };
-type Integrations = { settings: Record<string, SettingView>; status: { agora: boolean; email: boolean; emailProvider?: 'brevo' | 'smtp' | null; push: boolean } };
+type Integrations = { settings: Record<string, SettingView>; status: { agora: boolean; email: boolean; emailProvider?: 'gscript' | 'brevo' | 'smtp' | null; push: boolean } };
 
 export default function IntegrationsPage() {
   const { data, isLoading } = useQuery({ queryKey: ['integrations'], queryFn: () => api<Integrations>('/admin/settings/integrations') });
@@ -194,73 +195,165 @@ function AgoraCard({ data }: { data: Integrations }) {
 
 // ───────────────────────── Email ─────────────────────────
 
+const PROVIDER_LABEL = { gscript: 'Gmail (Google Apps Script)', brevo: 'Brevo API', smtp: 'Gmail SMTP' } as const;
+
 function EmailCard({ data }: { data: Integrations }) {
   const s = data.settings;
+  const [scriptUrl, setScriptUrl] = useState(s['mail.gscriptUrl']?.value ?? '');
+  const [secret, setSecret] = useState('');
   const [user, setUser] = useState(s['mail.gmailUser'].value ?? '');
   const [fromName, setFromName] = useState(s['mail.fromName'].value ?? '');
   const [pass, setPass] = useState('');
   const [brevoKey, setBrevoKey] = useState('');
   const [to, setTo] = useState('');
   useEffect(() => {
+    setScriptUrl(s['mail.gscriptUrl']?.value ?? '');
     setUser(s['mail.gmailUser'].value ?? '');
     setFromName(s['mail.fromName'].value ?? '');
   }, [s]);
   const save = useSave(() => {
+    setSecret('');
     setPass('');
     setBrevoKey('');
   });
   const test = useTest('/admin/settings/test/email');
   const provider = data.status.emailProvider;
+  const scriptSet = !!s['mail.gscriptUrl']?.value && !!s['mail.gscriptSecret']?.isSet;
+  const script = gmailRelayScript(secret);
+
+  const copyScript = async () => {
+    if (!secret) return toast.error('Click “Generate secret” first, so the script contains it');
+    try {
+      await navigator.clipboard.writeText(script);
+      toast.success('Script copied — paste it into script.google.com');
+    } catch {
+      toast.error('Could not copy — select the code and copy it manually');
+    }
+  };
 
   return (
     <IntegrationCard
       icon={Mail}
       title="Email — login codes"
-      description="Patients and doctors can log in with their email; a 6-digit code is emailed to them. Brevo (free, 300 emails/day) works on every server; Gmail App password only works where the server allows SMTP (Railway Trial/Hobby blocks it)."
+      description="Patients and doctors log in with their email; a 6-digit code is emailed to them. Use Gmail through Google Apps Script — it is free and works on Railway, which blocks normal Gmail SMTP."
       connected={data.status.email}
       steps={
         <>
-          <p className="font-medium text-foreground">Brevo (recommended)</p>
-          <p>1. Sign up free at <A href="https://www.brevo.com">brevo.com</A></p>
-          <p>2. <b>Senders, domains & IPs → Senders → Add a sender</b> with your Gmail address, then click the link Brevo emails you.</p>
-          <p>3. <b>SMTP & API → API keys → Generate a new API key</b> and paste it here.</p>
-          <p>4. Put the same Gmail in <b>Sender email</b>, Save, then <b>Send test email</b>.</p>
-          <p className="pt-2 font-medium text-foreground">Gmail App password (only if the server allows SMTP)</p>
-          <p>Turn on <A href="https://myaccount.google.com/security">2-Step Verification</A>, create an <A href="https://myaccount.google.com/apppasswords">App password</A>, paste it below.</p>
+          <p className="font-medium text-foreground">Gmail — 5 minutes, free</p>
+          <p>1. Click <b>Generate secret</b>, then <b>Copy script</b>.</p>
+          <p>
+            2. Open <A href="https://script.google.com/home/projects/create">script.google.com</A> with the Gmail that should send the codes → delete everything → paste → 💾 Save.
+          </p>
+          <p>3. In the function list pick <b>authorize</b> → ▶ <b>Run</b> → allow access (if Google warns: Advanced → Go to project).</p>
+          <p>
+            4. <b>Deploy → New deployment</b> → ⚙ type <b>Web app</b> → Execute as <b>Me</b>, Who has access <b>Anyone</b> → Deploy.
+          </p>
+          <p>5. Copy the <b>Web app URL</b> (ends with /exec), paste it here → <b>Save</b> → <b>Send test email</b>.</p>
+          <p className="pt-1">Free Gmail sends about 100 emails a day. For more, add a Brevo key below instead.</p>
         </>
       }
     >
       {provider && (
         <p className="text-[13px] text-muted">
-          Sending with: <b className="text-foreground">{provider === 'brevo' ? 'Brevo API' : 'Gmail SMTP'}</b>
-          {provider === 'brevo' && s['mail.appPassword'].isSet && ' (Brevo is used whenever its API key is set)'}
+          Sending with: <b className="text-foreground">{PROVIDER_LABEL[provider]}</b>
         </p>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Sender email" hint="your Gmail">
-          <Input type="email" value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="yourclinic@gmail.com" />
+      {provider === 'smtp' && (
+        <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2.5 text-[13px] text-warning">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          <p>
+            Gmail SMTP only works where the server allows it. <b>Railway Trial/Hobby block SMTP</b>, so codes never arrive there — set up Gmail
+            (Apps Script) above; it replaces SMTP automatically.
+          </p>
+        </div>
+      )}
+
+      <div className="space-y-3 rounded-lg border border-border p-4">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          Gmail via Google Apps Script
+          <Badge tone={scriptSet ? 'success' : 'primary'}>{scriptSet ? 'Saved' : 'Recommended'}</Badge>
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setSecret(randomSecret())}>
+            <KeyRound /> {secret ? 'New secret' : 'Generate secret'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={copyScript} disabled={!secret}>
+            <Copy /> Copy script
+          </Button>
+        </div>
+        {secret ? (
+          <pre className="max-h-56 overflow-auto rounded-lg bg-surface-muted p-3 font-mono text-[11px] leading-relaxed">{script}</pre>
+        ) : (
+          scriptSet && (
+            <p className="text-xs text-muted">
+              Secret saved. To change the script or the Google account, generate a new secret, deploy the new script and save again.
+            </p>
+          )
+        )}
+        <Field label="Web app URL" hint="ends with /exec">
+          <Input value={scriptUrl} onChange={(e) => setScriptUrl(e.target.value.trim())} placeholder="https://script.google.com/macros/s/…/exec" className="font-mono text-xs" />
         </Field>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Sender name" hint="optional">
           <Input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="ডাক্তার দেখান" />
         </Field>
+        <Field label="Sender email" hint="for Brevo / SMTP">
+          <Input type="email" value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="yourclinic@gmail.com" />
+        </Field>
       </div>
-      <SecretField label="Brevo API key" hint="recommended" setting={s['mail.brevoApiKey']} value={brevoKey} onChange={(v) => setBrevoKey(v.trim())} placeholder="xkeysib-…" />
-      <SecretField label="Gmail App password" hint="optional — SMTP only" setting={s['mail.appPassword']} value={pass} onChange={setPass} placeholder="abcd efgh ijkl mnop" />
+
+      <details className="rounded-lg border border-border px-4 py-3" open={provider === 'brevo'}>
+        <summary className="cursor-pointer text-sm font-medium">Other ways to send (Brevo, Gmail SMTP)</summary>
+        <div className="mt-3 space-y-4">
+          <SecretField
+            label="Brevo API key"
+            hint="300 emails/day"
+            setting={s['mail.brevoApiKey']}
+            value={brevoKey}
+            onChange={(v) => setBrevoKey(v.trim())}
+            placeholder="xkeysib-…"
+          />
+          <p className="-mt-2 text-xs text-muted">
+            Sign up at <A href="https://www.brevo.com">brevo.com</A>, verify the sender email under Senders, create a key under SMTP & API → API keys. In
+            Security → Authorised IPs, turn IP blocking off (Railway&apos;s IP changes).
+          </p>
+          <SecretField label="Gmail App password" hint="SMTP — not on Railway" setting={s['mail.appPassword']} value={pass} onChange={setPass} placeholder="abcd efgh ijkl mnop" />
+          <div className="flex flex-wrap gap-2">
+            {s['mail.brevoApiKey'].isSet && (
+              <Button variant="ghost" size="sm" onClick={() => save.mutate({ 'mail.brevoApiKey': '' })}>
+                Remove Brevo key
+              </Button>
+            )}
+            {s['mail.appPassword'].isSet && (
+              <Button variant="ghost" size="sm" onClick={() => save.mutate({ 'mail.appPassword': '' })}>
+                Remove Gmail password
+              </Button>
+            )}
+          </div>
+        </div>
+      </details>
+
       <div className="flex flex-wrap gap-2">
         <Button
-          onClick={() => save.mutate({ 'mail.gmailUser': user, 'mail.fromName': fromName, ...(pass && { 'mail.appPassword': pass }), ...(brevoKey && { 'mail.brevoApiKey': brevoKey }) })}
+          onClick={() =>
+            save.mutate({
+              'mail.gscriptUrl': scriptUrl,
+              'mail.gmailUser': user,
+              'mail.fromName': fromName,
+              ...(secret && { 'mail.gscriptSecret': secret }),
+              ...(pass && { 'mail.appPassword': pass }),
+              ...(brevoKey && { 'mail.brevoApiKey': brevoKey }),
+            })
+          }
           loading={save.isPending}
         >
           Save
         </Button>
-        {s['mail.brevoApiKey'].isSet && (
-          <Button variant="ghost" onClick={() => save.mutate({ 'mail.brevoApiKey': '' })}>
-            Remove Brevo key
-          </Button>
-        )}
-        {s['mail.appPassword'].isSet && (
-          <Button variant="ghost" onClick={() => save.mutate({ 'mail.appPassword': '' })}>
-            Remove Gmail password
+        {scriptSet && (
+          <Button variant="ghost" onClick={() => save.mutate({ 'mail.gscriptUrl': '', 'mail.gscriptSecret': '' })}>
+            Disconnect Gmail script
           </Button>
         )}
       </div>

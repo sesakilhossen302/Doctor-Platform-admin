@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, Headphones, Mic, MicOff, PhoneCall, PhoneForwarded, PhoneOff, Radio, Stethoscope, Timer } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -103,8 +104,11 @@ export default function CallCenterPage() {
         <div className="mb-4 flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
           <p>
-            Voice is not connected yet: set <code className="font-mono">AGORA_APP_ID</code> and <code className="font-mono">AGORA_APP_CERTIFICATE</code> in{' '}
-            <code className="font-mono">Backend/.env</code> and restart the API. Queue, accept, notes and transfer still work.
+            Voice is not connected yet: add the Agora App ID and certificate in{' '}
+            <Link href="/integrations" className="font-medium underline underline-offset-2">
+              Settings → Integrations
+            </Link>
+            . Queue, accept, notes and transfer still work.
           </p>
         </div>
       )}
@@ -213,7 +217,8 @@ function CallPanel({ request: r, isMine, onChanged, agoraReady }: { request: Cal
     };
   }, [call, isMine, active, agoraReady, r.channelName]);
 
-  const { data: specialties } = useQuery({ queryKey: ['specialties-admin'], queryFn: () => api<Specialty[]>('/admin/specialties') });
+  // Public list: call agents cannot read the admin-only /admin/specialties.
+  const { data: specialties } = useQuery({ queryKey: ['specialties-public'], queryFn: () => api<Specialty[]>('/specialties') });
   const { data: doctors, refetch: refetchDoctors } = useQuery({
     queryKey: ['cc-doctors', specialtyId],
     queryFn: () => api<AvailableDoctor[]>('/call-center/doctors', { query: { specialtyId } }),

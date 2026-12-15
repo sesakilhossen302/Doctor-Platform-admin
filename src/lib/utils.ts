@@ -22,6 +22,8 @@ export const fmtShortDay = (yyyyMmDd: string) =>
   new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: 'short' }).format(new Date(`${yyyyMmDd}T00:00:00Z`));
 
 export const initials = (name?: string | null) =>
+  // Unnamed users fall back to their phone number: show its last two digits, not "0".
+  /^[+\d\s-]+$/.test(name ?? '') ? name!.replace(/\D/g, '').slice(-2) :
   (name ?? '?')
     .replace(/^Dr\.?\s+/i, '')
     .split(/\s+/)

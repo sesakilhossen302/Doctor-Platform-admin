@@ -15,8 +15,7 @@ import { fmtDate, ROLE_LABEL } from '@/lib/utils';
 const PERMISSIONS: [string, string][] = [
   ['Super admin', 'Everything, including creating staff accounts'],
   ['Admin', 'Doctors, locations, specialties, bookings, fees, reports'],
-  ['Call agent', 'Call-center queue and transfers (next phase) — cannot change fees or permissions'],
-  ['Doctor assistant', 'A doctor’s schedule and bookings (next phase)'],
+  ['Call agent', 'Call center only: answer queued calls, write notes, transfer to doctors — cannot see other pages'],
 ];
 
 export default function StaffPage() {
@@ -154,7 +153,6 @@ function StaffDialog({ onClose }: { onClose: () => void }) {
           <Select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
             <option value="ADMIN">Admin</option>
             <option value="CALL_AGENT">Call agent</option>
-            <option value="DOCTOR_ASSISTANT">Doctor assistant</option>
           </Select>
         </Field>
       </div>

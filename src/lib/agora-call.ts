@@ -21,9 +21,14 @@ export class AgentCall {
   private mic: IMicrophoneAudioTrack | null = null;
   remoteUids = new Set<number>();
   onChange: () => void = () => {};
+  /** Bumped by leave(): a join that is still connecting stops and cleans up after itself. */
+  private generation = 0;
 
   async join(channel: string) {
+    const gen = ++this.generation;
+    const stale = () => gen !== this.generation;
     const creds = await api<RtcCredentials>('/calls/token', { query: { channel } });
+    if (stale()) return;
     const AgoraRTC = (await import('agora-rtc-sdk-ng')).default;
     AgoraRTC.setLogLevel(3); // warnings and errors only
     const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
@@ -46,8 +51,15 @@ export class AgentCall {
     });
 
     await client.join(creds.appId, creds.channel, creds.token, creds.uid);
-    this.mic = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true });
-    await client.publish([this.mic]);
+    if (stale()) return void client.leave().catch(() => undefined);
+    const mic = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true });
+    if (stale()) {
+      // leave() ran while the microphone was opening: release it, never publish.
+      mic.close();
+      return void client.leave().catch(() => undefined);
+    }
+    this.mic = mic;
+    await client.publish([mic]);
     this.onChange();
   }
 
@@ -61,6 +73,7 @@ export class AgentCall {
   }
 
   async leave() {
+    this.generation++;
     this.mic?.stop();
     this.mic?.close();
     this.mic = null;
